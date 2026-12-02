@@ -214,7 +214,7 @@ footer{color:var(--muted);font-size:.85rem;margin-top:24px}
   <header class="top">
     <div>
       <h1>Reproductive System Study Guide</h1>
-      <p>Click any part of a diagram to learn what it does, follow the pathways step by step, then test yourself the same way the quiz will.</p>
+      <p>Click any part of a diagram to learn what it does, follow the pathways step by step, then test yourself the same way the quiz will. Your progress saves automatically on this device.</p>
     </div>
   </header>
 
@@ -258,7 +258,11 @@ footer{color:var(--muted);font-size:.85rem;margin-top:24px}
 </div>
 
 <script>
-const RESULTS={sort:null,female:{},male:{}};
+const SAVE_KEY="repro-guide-progress-v1";
+let SAVED={};try{SAVED=JSON.parse(localStorage.getItem(SAVE_KEY)||"{}")||{}}catch(e){SAVED={}}
+function persist(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(SAVED))}catch(e){}}
+const RESULTS=Object.assign({sort:null,female:{},male:{}},SAVED.results||{});
+function saveResults(){SAVED.results=RESULTS;persist()}
 /* ---------- DATA ---------- */
 const SYS = {
   female:{
@@ -519,9 +523,11 @@ tg.querySelectorAll(".card").forEach(c=>c.addEventListener("click",()=>c.classLi
     pool.innerHTML=shuffle(items).map(i=>`<button class="chip" draggable="true" data-sys="${i.sys}">${i.name}</button>`).join("");
     host.querySelectorAll(".drop").forEach(d=>d.innerHTML="");
     picked=null;res.textContent="";fb.className="fb";fb.textContent="";feed.hidden=true;
+    SAVED.sort=null;persist();
   }
   function clearMarks(){host.querySelectorAll(".chip").forEach(c=>c.classList.remove("ok","no"));res.textContent="";fb.textContent=""}
-  function place(chip,bin){zone(bin).appendChild(chip);chip.classList.remove("picked");picked=null;clearMarks()}
+  function place(chip,bin){zone(bin).appendChild(chip);chip.classList.remove("picked");picked=null;clearMarks();
+    SAVED.sort={female:[...zone("female").querySelectorAll(".chip")].map(c=>c.textContent),male:[...zone("male").querySelectorAll(".chip")].map(c=>c.textContent)};persist()}
   host.addEventListener("click",e=>{
     if(e.target.closest(".controls"))return;
     const chip=e.target.closest(".chip");
@@ -551,13 +557,14 @@ tg.querySelectorAll(".card").forEach(c=>c.addEventListener("click",()=>c.classLi
     showFeedback(r);
   });
   const PLAN_KEY="repro-sort-plan";
+  let restoring=false;
   const dlP=window.claude&&window.claude.use?window.claude.use("downloads").catch(()=>null):Promise.resolve(null);
   const OPTS=["Use the flashcards for the parts I missed","Click through the diagrams on the Female and Male system tabs","Follow the egg and sperm pathways step by step","Take the Female and Male practice quizzes","Make up my own memory tricks","Quiz myself with a classmate or family member"];
   const GLANDS=["Seminal vesicle","Prostate gland","Cowper’s glands","Ejaculatory duct"];
   const TESTIS=["Seminiferous tubules","Epididymis","Testes","Scrotum"];
   function showFeedback(r){
     const wrong=[...host.querySelectorAll(".drop .chip.no")];
-    RESULTS.sort={r,n:total,wrong:wrong.map(c=>`${c.textContent} (belongs to the ${c.dataset.sys} system)`)};
+    RESULTS.sort={r,n:total,wrong:wrong.map(c=>`${c.textContent} (belongs to the ${c.dataset.sys} system)`)};saveResults();
     const pct=r/total;
     let head,msg;
     if(r===total){head="Perfect sort!";msg="You placed all 16 parts in the correct system. You’re ready to focus on what each part does, so the flashcards are a great next step."}
@@ -591,6 +598,7 @@ tg.querySelectorAll(".card").forEach(c=>c.addEventListener("click",()=>c.classLi
     const note=feed.querySelector("#sSaved");
     const chosen=()=>[...feed.querySelectorAll(".opts input:checked")].map(i=>i.value);
     const typed=()=>feed.querySelector("#sPlan").value.trim();
+    feed.querySelectorAll(".opts input,#sPlan,#sName").forEach(el=>el.addEventListener(el.type==="checkbox"?"change":"input",()=>{try{localStorage.setItem(PLAN_KEY,JSON.stringify({opts:chosen(),text:typed(),name:feed.querySelector("#sName").value.trim()}))}catch(e){}}));
     const planText=()=>`Sort the parts score: ${r}/${total}\nHow I plan to study:\n${chosen().map(o=>"- "+o).join("\n")||"- (none checked)"}${typed()?"\n\nMy plan: "+typed():""}`;
     feed.querySelector("#sSave").addEventListener("click",()=>{
       if(!chosen().length&&!typed()){note.textContent="Check at least one option or write your plan first.";return}
@@ -634,11 +642,18 @@ tg.querySelectorAll(".card").forEach(c=>c.addEventListener("click",()=>c.classLi
       try{await dl.save({filename:fname,data:doc.output("blob")});note.textContent="PDF downloaded. Turn it in wherever your teacher asks."}
       catch(e){note.textContent=e&&e.code==="declined"?"Download canceled.":"Couldn’t download the PDF here. Try again in a moment."}
     });
-    feed.scrollIntoView({behavior:"smooth",block:"start"});
+    if(!restoring)feed.scrollIntoView({behavior:"smooth",block:"start"});
   }
   document.getElementById("sReset").addEventListener("click",reset);
   document.getElementById("sGo").addEventListener("click",()=>{document.querySelector('nav.tabs button[data-tab="cards"]').click();window.scrollTo({top:0,behavior:"smooth"})});
+  const savedSort=SAVED.sort;
   reset();
+  if(savedSort){
+    const chips=[...pool.querySelectorAll(".chip")];
+    for(const b of ["female","male"])(savedSort[b]||[]).forEach(nm=>{const c=chips.find(x=>x.textContent===nm&&x.parentElement===pool);if(c)zone(b).appendChild(c)});
+    SAVED.sort=savedSort;persist();
+    if(!pool.querySelector(".chip")&&RESULTS.sort){restoring=true;document.getElementById("sCheck").click();restoring=false}
+  }
 })();
 
 /* ---------- PRACTICE (one section per system) ---------- */
@@ -705,8 +720,8 @@ function buildPractice(sys){
   const $=c=>host.querySelector(c);
 
   // Name that part
-  let target=null,last=null,right=0,total=0,answered=false;
-  const score=()=>{$(".ntp-score").textContent=`Score: ${right} / ${total}`;RESULTS[sys].ntp=total?{r:right,n:total}:null};
+  let target=null,last=null,right=RESULTS[sys].ntp?RESULTS[sys].ntp.r:0,total=RESULTS[sys].ntp?RESULTS[sys].ntp.n:0,answered=false;
+  const score=()=>{$(".ntp-score").textContent=`Score: ${right} / ${total}`;RESULTS[sys].ntp=total?{r:right,n:total}:null;saveResults()};
   function next(){
     const ids=Object.keys(S.parts).filter(i=>i!==last);
     target=ids[Math.floor(Math.random()*ids.length)];last=target;answered=false;
@@ -729,18 +744,24 @@ function buildPractice(sys){
   }
   $(".ntp-next").addEventListener("click",next);
   $(".ntp-restart").addEventListener("click",()=>{right=0;total=0;score();next()});
+  if(total)score();
   next();
 
   // Matching
-  function renderMatch(){$(".match").innerHTML=shuffle(M.rows).map(([d,a])=>`<div class="row">${sel(M.opts,a)}<span>${d}</span></div>`).join("");$(".m-res").textContent=""}
-  $(".m-check").addEventListener("click",()=>{RESULTS[sys].match=checkBox($(".match"),$(".m-res"))});
-  $(".m-reset").addEventListener("click",renderMatch);
+  function bindSel(box,key,clear){
+    if(clear){delete SAVED[key];persist()}
+    const v=SAVED[key]||{};
+    box.querySelectorAll("select").forEach(s=>{if(v[s.dataset.a])s.value=v[s.dataset.a];s.addEventListener("change",()=>{v[s.dataset.a]=s.value;SAVED[key]=v;persist()})});
+  }
+  function renderMatch(clear){$(".match").innerHTML=shuffle(M.rows).map(([d,a])=>`<div class="row">${sel(M.opts,a)}<span>${d}</span></div>`).join("");$(".m-res").textContent="";bindSel($(".match"),sys+"-match",clear)}
+  $(".m-check").addEventListener("click",()=>{RESULTS[sys].match=checkBox($(".match"),$(".m-res"));saveResults()});
+  $(".m-reset").addEventListener("click",()=>renderMatch(true));
   renderMatch();
 
   // Pathway blanks
-  function renderBlanks(){$(".blanks").innerHTML=B.parts.map(p=>typeof p==="string"?p:sel(B.bank,p[0])).join("");$(".b-res").textContent=""}
-  $(".b-check").addEventListener("click",()=>{RESULTS[sys].blanks=checkBox($(".blanks"),$(".b-res"))});
-  $(".b-reset").addEventListener("click",renderBlanks);
+  function renderBlanks(clear){$(".blanks").innerHTML=B.parts.map(p=>typeof p==="string"?p:sel(B.bank,p[0])).join("");$(".b-res").textContent="";bindSel($(".blanks"),sys+"-blanks",clear)}
+  $(".b-check").addEventListener("click",()=>{RESULTS[sys].blanks=checkBox($(".blanks"),$(".b-res"));saveResults()});
+  $(".b-reset").addEventListener("click",()=>renderBlanks(true));
   renderBlanks();
 }
 buildPractice("female");buildPractice("male");
@@ -781,9 +802,17 @@ buildPractice("female");buildPractice("male");
       ${RESULTS.sort&&RESULTS.sort.wrong.length?`<h4>Parts I sorted into the wrong system</h4><ul class="sf-list">${RESULTS.sort.wrong.map(w=>`<li>${w}</li>`).join("")}</ul>`:""}
       <h4>My study plan</h4>
       ${hasPlan?`<ul class="sf-list">${(plan.opts||[]).map(o=>`<li>${o}</li>`).join("")}</ul>${plan.text?`<p>${esc(plan.text)}</p>`:""}`:`<p class="sub">No study plan yet. Finish the Sort the parts activity to write one.</p>`}
-      <div class="controls"><button class="btn" id="rPdf">Download results as PDF</button><span class="res" id="rNote"></span></div>
+      <div class="controls"><button class="btn" id="rPdf">Download results as PDF</button><button class="btn ghost" id="rErase">Erase all my progress</button><span class="res" id="rNote"></span></div>
     </div>`;
-    host.querySelector("#rName").value=prev||(plan&&plan.name)||"";
+    const rn=host.querySelector("#rName");
+    rn.value=prev||SAVED.name||(plan&&plan.name)||"";
+    rn.addEventListener("input",()=>{SAVED.name=rn.value.trim();persist()});
+    const er=host.querySelector("#rErase");let armed=false;
+    er.addEventListener("click",()=>{
+      if(!armed){armed=true;er.textContent="Click again to erase everything";setTimeout(()=>{armed=false;er.textContent="Erase all my progress"},4000);return}
+      try{localStorage.removeItem(SAVE_KEY);localStorage.removeItem("repro-sort-plan")}catch(e){}
+      location.reload();
+    });
     const btn=host.querySelector("#rPdf");
     if(window.claude)resDL.then(d=>{if(!d)btn.hidden=true});
     btn.addEventListener("click",()=>makePdf(plan,hasPlan));
@@ -825,7 +854,10 @@ buildPractice("female");buildPractice("male");
     catch(e){note.textContent=e&&e.code==="declined"?"Download canceled.":"Couldn’t download the PDF here. Try again in a moment."}
   }
   document.querySelector('nav.tabs button[data-tab="results"]').addEventListener("click",render);
+  document.querySelectorAll("nav.tabs button").forEach(b=>b.addEventListener("click",()=>{SAVED.tab=b.dataset.tab;persist()}));
   render();
+  const lastTab=SAVED.tab&&document.querySelector(`nav.tabs button[data-tab="${SAVED.tab}"]`);
+  if(lastTab)lastTab.click();
 })();
 </script>
 </body>
